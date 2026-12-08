@@ -1,4 +1,4 @@
-# Frame Power Logger
+# Frame Sensor Logger
 
 Logs sensor data (battery, temperatures, clocks, power rails) from a Steam Frame.
 Includes a small HTML page to view the results.
@@ -7,8 +7,8 @@ Includes a small HTML page to view the results.
 
 ## Use
 
-1. Copy `Frame Power Logger.desktop` and `frame_sensor_logger.py` to the same folder on the Frame.
-2. Open a new `Desktop` in your Steam Frame, and open `Frame Power Logger.desktop`. You may need to mark it as executable first.
+1. Copy `Frame Sensor Logger.desktop` and `frame_sensor_logger.py` to the same folder on the Frame.
+2. Open a new `Desktop` in your Steam Frame, and open `Frame Sensor Logger.desktop`. You may need to mark it as executable first.
 3. If that doesn't work, open a terminal in the same folder and run `python3 frame_sensor_logger.py`.
 4. Pick how often data is saved to disk (1 to 5 seconds, default 5), and check which directory the results are being saved.
 5. When you're done, close the terminal window or press Ctrl+C.
