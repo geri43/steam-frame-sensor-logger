@@ -2,7 +2,7 @@
 Type=Application
 Name=Frame Sensors Logger
 Comment=Log power/thermal data for crash diagnosis
-Exec=sh -c 'cd "$(dirname "$0")" && exec python3 frame_sensors_logger.py' %k
+Exec=sh -c 'cd "$(dirname "$0")" && exec python3 frame_sensor_logger.py' %k
 Terminal=true
 Icon=utilities-system-monitor
 Categories=Utility;
