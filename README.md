@@ -7,11 +7,13 @@ Includes a small HTML page to view the results.
 
 ## Use
 
+You need to launch this tool before starting e.g. a gaming session to start recording sensor data.
+
 1. Copy `Frame Sensor Logger.desktop` and `frame_sensor_logger.py` to the same folder on the Frame.
 2. Open a new `Desktop` in your Steam Frame, and open `Frame Sensor Logger.desktop`. You may need to mark it as executable first.
 3. If that doesn't work, open a terminal in the same folder and run `python3 frame_sensor_logger.py`.
 4. Pick how often data is saved to disk (1 to 5 seconds, default 5), and check which directory the results are being saved.
-5. When you're done, close the terminal window or press Ctrl+C.
+5. When you're done, close the terminal window or press Ctrl+C to stop recording sensor data.
 6. On your PC, open `frame_csv_analyzer.html` in a browser (or https://geri43.github.io/steam-frame-sensor-logger) and drag `sensors.csv` in the results directory onto it.
 
 Each session creates a new folder in `/home/steamos`:
