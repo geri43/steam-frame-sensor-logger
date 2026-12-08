@@ -3,6 +3,8 @@
 Logs sensor data (battery, temperatures, clocks, power rails) from a Steam Frame.
 Includes a small HTML page to view the results.
 
+![Sample image](https://geri43.github.io/steam-frame-sensor-logger/sample_image.png)
+
 ## Use
 
 1. Copy `Frame Power Logger.desktop` and `frame_sensor_logger.py` to the same folder on the Frame.
