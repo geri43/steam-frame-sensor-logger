@@ -1,0 +1,159 @@
+<!doctype html>
+<html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Steam Frame CSV Analyzer</title>
+<style>
+:root{color-scheme:dark;font:14px system-ui,sans-serif;background:#10151c;color:#e7edf5}
+body{max-width:1300px;margin:24px auto;padding:0 16px}h1{font-size:24px;margin:0 0 4px}
+section{background:#1a222d;border:1px solid #344253;border-radius:12px;padding:14px;margin:12px 0}
+h3{margin:0 0 10px;font-size:15px}button,input,select{background:#263342;color:inherit;border:1px solid #46576b;border-radius:6px;padding:7px;font:inherit}
+input[type=checkbox]{padding:0}#drop{border:2px dashed #7188a4;padding:22px;text-align:center}#drop.drag{background:#26384d}
+.row{display:flex;gap:12px;flex-wrap:wrap;align-items:end}.field{display:grid;gap:4px}.m{color:#aab8c8}
+.cards{display:grid;grid-template-columns:repeat(auto-fit,minmax(150px,1fr));gap:8px}.card{background:#263342;border-radius:8px;padding:9px}.card b{display:block;font-size:17px;margin-top:2px}
+.grid{display:grid;grid-template-columns:2fr 1fr;gap:12px}canvas{width:100%;height:340px;display:block;cursor:crosshair}
+table{width:100%;border-collapse:collapse;font-size:12px}td,th{padding:6px;border-bottom:1px solid #2c394a;text-align:left}th{color:#aab8c8;position:sticky;top:0;background:#1a222d}
+.scroll{max-height:420px;overflow:auto}tr[data-k]{cursor:pointer}tr[data-k]:hover{background:#222d3b}tr.on{background:#26384d}
+.warn{color:#ffd080}.bad{color:#ff9292}.good{color:#8ed6a8}#legend span{margin-right:14px;cursor:pointer;white-space:nowrap}#legend i{display:inline-block;width:10px;height:10px;border-radius:2px;margin-right:4px}
+#findings p{margin:5px 0}small{color:#aab8c8}@media(max-width:850px){.grid{grid-template-columns:1fr}}
+</style>
+<body>
+<h1>Steam Frame · Sensor CSV Analyzer</h1>
+<p class="m">Runs locally in your browser, nothing is uploaded. Made for <code>frame_sensor_logger.py</code>.</p>
+<section><div id="drop">Drop <b>sensors.csv</b> created by the script here or <input id="file" type="file" accept=".csv,.txt"></div><p id="info" class="m"></p></section>
+<div id="app" hidden>
+<section><div class="row">
+<div class="field"><label>From (s)</label><input id="from" type="number" step="any" style="width:110px"></div>
+<div class="field"><label>To (s)</label><input id="to" type="number" step="any" style="width:110px"></div>
+<button id="reset">Reset range</button><button id="export">Export summary CSV</button>
+<span class="m" id="range"></span></div></section>
+<section><div id="cards" class="cards"></div></section>
+<div class="grid">
+<section><h3>Chart <small>· click table rows to add sensors (max 8) · drag to zoom · double-click to reset</small></h3><canvas id="chart"></canvas><div id="tip" class="m" style="min-height:18px;font-size:12px"></div><div id="legend" style="font-size:12px;margin-top:6px"></div></section>
+<section><h3>Findings</h3><div id="findings" class="scroll" style="max-height:420px"></div></section></div>
+<section><h3>Sensors · selected range</h3>
+<div class="row" style="margin-bottom:8px"><input id="q" placeholder="Filter by name…" style="width:240px">
+<select id="sort"><option value="name">Sort: name</option><option value="span">Sort: range (max−min)</option><option value="max">Sort: max</option><option value="sd">Sort: std dev</option></select>
+<label><input id="vary" type="checkbox" checked> only sensors that change</label><span id="count" class="m"></span></div>
+<div class="scroll"><table><thead><tr><th>Sensor</th><th>Unit</th><th>Min</th><th>Mean</th><th>Max</th><th>Last</th><th>Std dev</th></tr></thead><tbody id="rows"></tbody></table></div></section>
+<section><h3>State changes <small>(enabled/disabled, charger status, health…)</small></h3><div class="scroll" style="max-height:260px"><table><thead><tr><th>Time (s)</th><th>Column</th><th>Change</th></tr></thead><tbody id="states"></tbody></table></div></section>
+<section><h3>Unit assumptions</h3><p class="m" style="margin:0">µV→V, µA→A, µW→W, µAh→mAh, millidegree thermal/hwmon temps→°C, battery-gauge <code>temp</code> (tenths)→°C, cpufreq/devfreq kHz or Hz→MHz, <code>mem_available_kB</code>→GB, <code>time_to_*</code> s→min. <code>*_curr1_input</code>/<code>*_in*_input</code> are left in mA/mV (hwmon convention). <code>loadavg</code> is split into 1/5/15 min and <code>psi_*</code> into some/full × avg10/60/300. Duplicate <code>X-thermal_temp</code> columns that mirror <code>X_thermal_temp1_input</code> are hidden.</p></section>
+</div>
+<script>
+const $=i=>document.getElementById(i),E=s=>String(s).replace(/[&<>"]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
+const COL=['#8db7ff','#ffb86b','#7ee2a8','#ff8f8f','#d6a5ff','#f2e46b','#6ee0e0','#ff9fd0'];
+const UN=[[/^(cpu_busy_pct|psi_)|(_pct|capacity)$/,'%',1],[/mem_available_kB/,'GB',1/1048576],[/fan\d_input$/,'RPM',1],
+[/^battery_.*_(temp|temp_alert_max|temp_alert_min)$/,'°C',.1],[/thermal_temp$|_temp\d?_input$|(^|_)temp$/,'°C',.001],
+[/charge_(now|full|full_design)$/,'mAh',.001],[/time_to_(empty|full)_now/,'min',1/60],[/current_(now|avg)$/,'A',1e-6],
+[/microvolts|voltage_(now|avg|ocv|min|min_design)$/,'V',1e-6],[/_curr\d_input$/,'mA',1],[/_in\d_input$/,'mV',1],[/_power\d_input$/,'W',1e-6],
+[/gpu_cur_freq$/,'MHz',1e-6],[/_freq$/,'MHz',1e-3]];
+let T=[],M=[],CAT=[],sel=[],lo=0,hi=0,fname='',drag=null,PL=70,plotR=10;
+const cls=k=>{for(const[r,u,f]of UN)if(r.test(k))return[u,f];return['',1]};
+function qsplit(l){const o=[];let v='',q=0;for(let i=0;i<l.length;i++){const c=l[i];if(q){if(c=='"'){if(l[i+1]=='"'){v+='"';i++}else q=0}else v+=c}else if(c=='"')q=1;else if(c==','){o.push(v);v=''}else v+=c}o.push(v);return o}
+function lb(a,x,s=0,e=a.length){while(s<e){const m=(s+e)>>1;a[m]<x?s=m+1:e=m}return s}
+function fmt(x,u){if(!isFinite(x))return '—';const a=Math.abs(x),d=a>=1000?0:a>=100?1:a>=1?2:3;return x.toLocaleString(undefined,{maximumFractionDigits:d})+(u?' '+u:'')}
+const nice=k=>k.replace(/_thermal_temp1_input$/,' (temp)').replace(/_/g,' ');
+function load(f){fname=f.name;$('info').textContent='Reading…';f.text().then(build).catch(e=>$('info').textContent='Error: '+e.message)}
+function build(text){
+ const L=text.split(/\r?\n/).filter(x=>x),sp=l=>l.includes('"')?qsplit(l):l.split(',');
+ const H=sp(L[0]).map(s=>s.trim().replace(/^\uFEFF/,'')),R=H.map(()=>[]);
+ for(let i=1;i<L.length;i++){const a=sp(L[i]);if(a.length<H.length*.8)continue;for(let j=0;j<H.length;j++)R[j].push(a[j]??'')}
+ const n=R[0].length;if(!n)throw Error('No data rows found');
+ const ei=H.indexOf('epoch_s'),li=H.indexOf('local_time');if(ei<0&&li<0)throw Error('Need an epoch_s or local_time column');
+ T=R[0].map((_,i)=>ei>=0?+R[ei][i]:Date.parse(R[li][i])/1000);
+ M=[];CAT=[];
+ const add=(k,v)=>{const[u,f]=cls(k);M.push({k,u,v:Float64Array.from(v,x=>x*f)})};
+ const re=/(some|full) avg10=([\d.]+) avg60=([\d.]+) avg300=([\d.]+)/g;
+ H.forEach((k,j)=>{
+  if(['local_time','epoch_s','monotonic_s'].includes(k))return;const col=R[j];
+  if(k==='loadavg'){['1m','5m','15m'].forEach((s,x)=>add('loadavg.'+s,col.map(c=>parseFloat(c.split(' ')[x]))));return}
+  if(/^psi_/.test(k)){const P=col.map(c=>{const m={};for(const x of c.matchAll(re))m[x[1]]=x;return m});
+   for(const kind of['some','full'])['avg10','avg60','avg300'].forEach((w,wi)=>add(`${k}.${kind}.${w}`,P.map(m=>m[kind]?+m[kind][wi+2]:NaN)));return}
+  const nums=col.map(c=>c===''?NaN:Number(c));let fin=0,nb=0;for(let i=0;i<n;i++){if(col[i]!=='')nb++;if(nums[i]==nums[i])fin++}
+  if(fin&&fin>=nb*.9)add(k,nums);else if(nb&&new Set(col).size<=30)CAT.push({k,v:col})});
+ M.forEach(m=>{const x=m.k.match(/^(.+)-thermal_temp$/);if(x&&M.some(o=>o.k===x[1].replace(/-/g,'_')+'_thermal_temp1_input'))m.dup=1});
+ sel=['battery_max1720x_bat_7-36_capacity','battery_max1720x_bat_7-36_temp','gpuss_4_thermal_temp1_input','cpu3_bottom_thermal_temp1_input'].filter(k=>M.some(m=>m.k===k));
+ $('app').hidden=false;$('from').value=0;$('to').value=(T[n-1]-T[0]).toFixed(3);
+ $('info').textContent=`${fname} · ${n} samples · ${M.length} numeric sensors (${M.filter(m=>m.dup).length} duplicates hidden) · ${CAT.length} state columns`+(li>=0?` · starts ${R[li][0]}`:'');
+ render()}
+function render(){
+ if(!T.length)return;const a=parseFloat($('from').value),b=parseFloat($('to').value),t0=T[0];
+ lo=lb(T,t0+(isFinite(a)?a:0));hi=lb(T,t0+(isFinite(b)?b:1e12)+1e-9);if(hi<=lo){lo=Math.max(0,Math.min(lo,T.length-1));hi=lo+1}
+ for(const m of M){let mn=Infinity,mx=-Infinity,s=0,c=0;for(let i=lo;i<hi;i++){const x=m.v[i];if(x==x){if(x<mn)mn=x;if(x>mx)mx=x;s+=x;c++}}
+  m.n=c;m.min=mn;m.max=mx;m.mean=c?s/c:NaN;m.span=mx-mn;let q=0;for(let i=lo;i<hi;i++){const x=m.v[i];if(x==x)q+=(x-m.mean)**2}m.sd=c?Math.sqrt(q/c):NaN;
+  m.last=NaN;for(let i=hi-1;i>=lo;i--)if(m.v[i]==m.v[i]){m.last=m.v[i];break}m.vary=m.span>0}
+ const rel=i=>(T[i]-t0).toFixed(1);$('range').textContent=`${hi-lo} of ${T.length} samples shown`;
+ const g=r=>M.find(m=>r.test(m.k)&&!m.dup),dur=T[hi-1]-T[lo];
+ const C=[['Samples',hi-lo],['Duration',dur.toFixed(1)+' s'],['Sample rate',((hi-lo-1)/(dur||1)).toFixed(2)+' Hz']];
+ [['Battery level',/^battery_.*_capacity$/,'last'],['Battery voltage',/^battery_.*voltage_now$/,'last'],['Battery current',/^battery_.*current_now$/,'last'],['Battery temp',/^battery_.*_temp$/,'last'],
+  ['CPU busy (mean)',/^cpu_busy_pct$/,'mean'],['Load avg 1m (last)',/^loadavg\.1m$/,'last'],['Mem available (min)',/^mem_available_kB$/,'min'],['CPU pressure avg10 (max)',/^psi_cpu\.some\.avg10$/,'max'],['Fan (max)',/fan\d_input$/,'max'],['VPH_PWR (min)',/^vph_pwr_microvolts$/,'min']]
+  .forEach(([l,r,f])=>{const m=g(r);if(m)C.push([l,fmt(m[f],m.u)])});
+ const temps=M.filter(m=>m.u==='°C'&&!m.dup&&!/^battery_|bat_/.test(m.k)&&m.n).sort((x,y)=>y.max-x.max);
+ if(temps[0])C.push(['Hottest sensor',fmt(temps[0].max,'°C')+'<small> '+E(nice(temps[0].k))+'</small>']);
+ $('cards').innerHTML=C.map(([k,v])=>`<div class="card"><small>${k}</small><b>${typeof v=='number'?v:v}</b></div>`).join('');
+ // findings
+ const F=[],dts=[];for(let i=lo+1;i<hi;i++)dts.push(T[i]-T[i-1]);
+ if(dts.length){const s=[...dts].sort((x,y)=>x-y),med=s[s.length>>1],thr=Math.max(3*med,1),gp=[];dts.forEach((d,i)=>{if(d>thr)gp.push([lo+i+1,d])});
+  F.push(`<p>Median interval <b>${(med*1000).toFixed(0)} ms</b>. ${gp.length?`<span class="warn">${gp.length} gap(s) &gt; ${thr.toFixed(1)} s:</span> `+gp.slice(0,8).map(([i,d])=>`${d.toFixed(1)} s at +${rel(i)} s`).join(', '):'<span class="good">No sampling gaps.</span>'}</p>`);
+  if(dts.some(d=>d<=0))F.push('<p class="bad">Timestamps are not strictly increasing in this range.</p>')}
+ if(temps.length)F.push('<p><b>Hottest:</b> '+temps.slice(0,5).map(m=>`${E(nice(m.k))} ${fmt(m.max,'°C')}`).join('; ')+'</p>');
+ const bv=g(/^battery_.*voltage_now$/),bmin=g(/^battery_.*voltage_min_design$/);
+ if(bv&&bmin&&bv.n&&bv.min<bmin.last)F.push(`<p class="bad">Battery voltage fell to ${fmt(bv.min,'V')} (below design minimum ${fmt(bmin.last,'V')}).</p>`);
+ const bc=g(/^battery_.*_capacity$/);if(bc&&bc.n)F.push(`<p>Battery ${fmt(bc.max,'%')} → ${fmt(bc.min,'%')} ${bc.min<10?'<span class="bad">(&lt;10%)</span>':''}</p>`);
+ const cool=M.filter(m=>/cur_state$/.test(m.k)&&m.max>0);F.push(cool.length?`<p class="warn">Cooling/throttle states &gt; 0: ${cool.map(m=>E(nice(m.k))+' (max '+m.max+')').join(', ')}</p>`:'<p class="good">All cooling-device cur_state values stayed at 0 (no throttling).</p>');
+ const pr=M.filter(m=>/^psi_.*\.avg10$/.test(m.k)&&m.max>=25);if(pr.length)F.push(`<p class="warn">High pressure (avg10 ≥25%): ${pr.map(m=>E(m.k)+' '+fmt(m.max,'%')).join(', ')}</p>`);
+ const flat=M.filter(m=>!m.dup&&m.n&&!m.vary).length;F.push(`<p class="m">${flat} sensors are constant in this range; ${M.filter(m=>!m.dup&&m.vary).length} change.</p>`);
+ $('findings').innerHTML=F.join('');
+ // states
+ const S=[];for(const c of CAT)for(let i=lo+1;i<hi&&S.length<500;i++)if(c.v[i]!==c.v[i-1]&&c.v[i]!==''&&c.v[i-1]!=='')S.push([i,c.k,c.v[i-1],c.v[i]]);
+ S.sort((x,y)=>x[0]-y[0]);$('states').innerHTML=S.map(([i,k,a,b])=>`<tr><td>+${rel(i)}</td><td>${E(k)}</td><td>${E(a)} → ${E(b)}</td></tr>`).join('')||'<tr><td colspan="3" class="good">No state changes in this range.</td></tr>';
+ table();draw()}
+function table(){
+ const q=$('q').value.toLowerCase(),v=$('vary').checked,so=$('sort').value;
+ let L=M.filter(m=>!m.dup&&m.n&&(!v||m.vary)&&m.k.toLowerCase().includes(q));
+ L.sort((a,b)=>so==='name'?a.k.localeCompare(b.k):(b[so]||0)-(a[so]||0));$('count').textContent=L.length+' shown';
+ $('rows').innerHTML=L.map(m=>`<tr data-k="${E(m.k)}" class="${sel.includes(m.k)?'on':''}"><td>${E(m.k)}</td><td>${m.u||'raw'}</td><td>${fmt(m.min)}</td><td>${fmt(m.mean)}</td><td>${fmt(m.max)}</td><td>${fmt(m.last)}</td><td>${fmt(m.sd)}</td></tr>`).join('');
+ table.L=L}
+function draw(hx){
+ const c=$('chart'),r=c.getBoundingClientRect(),d=devicePixelRatio||1,w=r.width,h=340;c.width=w*d;c.height=h*d;const x=c.getContext('2d');x.setTransform(d,0,0,d,0,0);x.font='11px system-ui';
+ const S=sel.map(k=>M.find(m=>m.k===k)).filter(Boolean);
+ if(!S.length){x.fillStyle='#aab8c8';x.fillText('Click rows in the sensor table to plot them.',15,25);$('legend').innerHTML='';$('tip').textContent='';return}
+ const U=[...new Set(S.map(m=>m.u))],mode=Math.min(U.length,3);  // 1 unit: one axis · 2 units: left+right axes · 3+: normalised to %
+ const ex={};U.forEach(u=>{const a=S.filter(m=>m.u===u);ex[u]=[Math.min(...a.map(m=>m.min)),Math.max(...a.map(m=>m.max))]});
+ const uc=u=>{const a=S.filter(m=>m.u===u);return a.length===1?COL[S.indexOf(a[0])%8]:'#aab8c8'};
+ plotR=mode===2?PL:10;
+ const L=PL,Rr=plotR,Tt=10,B=28,W=w-L-Rr,H=h-Tt-B,ta=T[lo],span=(T[hi-1]-ta)||1,n=hi-lo;
+ const rng=m=>mode<3?ex[m.u]:[m.min,m.max];
+ x.strokeStyle='#2c394a';x.fillStyle='#aab8c8';
+ for(let i=0;i<=5;i++){const y=Tt+H*i/5;x.beginPath();x.moveTo(L,y);x.lineTo(w-Rr,y);x.stroke();const f=1-i/5;
+  if(mode<3){const[a,b]=ex[U[0]];x.fillStyle=uc(U[0]);x.textAlign='left';x.fillText(fmt(a+(b-a)*f,U[0]),2,y+4);
+   if(mode===2){const[c,d]=ex[U[1]];x.fillStyle=uc(U[1]);x.textAlign='right';x.fillText(fmt(c+(d-c)*f,U[1]),w-2,y+4)}}
+  else{x.fillStyle='#aab8c8';x.textAlign='left';x.fillText(Math.round(f*100)+'%',2,y+4)}x.textAlign='left';x.fillStyle='#aab8c8'}
+ for(let i=0;i<=4;i++)x.fillText('+'+(span*i/4+(ta-T[0])).toFixed(1)+'s',L+W*i/4-14,h-10);
+ S.forEach((m,si)=>{const[A,Bm]=rng(m),sp=(Bm-A)||1;x.strokeStyle=COL[si%8];x.lineWidth=1.5;x.beginPath();let st=0;
+  const pt=i=>{const X=L+(T[i]-ta)/span*W,Y=Tt+(1-(m.v[i]-A)/sp)*H;st?x.lineTo(X,Y):(x.moveTo(X,Y),st=1)};
+  if(n<=W*2){for(let i=lo;i<hi;i++)if(m.v[i]==m.v[i])pt(i)}
+  else{const bs=n/W;for(let p=0;p<W;p++){const s=lo+Math.floor(p*bs),e=Math.min(hi,lo+Math.floor((p+1)*bs));let mi=-1,ma=-1;
+   for(let i=s;i<e;i++){const v=m.v[i];if(v!=v)continue;if(mi<0||v<m.v[mi])mi=i;if(ma<0||v>m.v[ma])ma=i}
+   if(mi<0)continue;if(mi<ma){pt(mi);pt(ma)}else{pt(ma);pt(mi)}}}
+  x.stroke()});
+ if(drag&&hx!=null){x.fillStyle='rgba(141,183,255,.2)';x.fillRect(Math.min(drag,hx),Tt,Math.abs(hx-drag),H)}
+ if(hx!=null&&hx>=L&&hx<=w-Rr){const i=Math.min(hi-1,Math.max(lo,lb(T,ta+(hx-L)/W*span)));x.strokeStyle='#e7edf5';x.beginPath();x.moveTo(hx,Tt);x.lineTo(hx,Tt+H);x.stroke();
+  $('tip').innerHTML=`<b>+${(T[i]-T[0]).toFixed(2)} s</b> `+S.map((m,si)=>`<span style="color:${COL[si%8]}">${E(nice(m.k))}: ${fmt(m.v[i],m.u)}</span>`).join(' · ')}
+ else if(hx==null)$('tip').textContent='';
+ $('legend').innerHTML=(mode===3?'<span class="warn">3+ different units: each line is scaled to its own min–max (0–100%).</span><br>':mode===2?'<span class="m">Left axis: '+(U[0]||'raw')+' · Right axis: '+(U[1]||'raw')+'</span><br>':'')+S.map((m,si)=>`<span data-rm="${E(m.k)}"><i style="background:${COL[si%8]}"></i>${E(nice(m.k))} (${fmt(m.min,m.u)} – ${fmt(m.max,m.u)}) ✕</span>`).join('')}
+// events
+$('file').onchange=e=>e.target.files[0]&&load(e.target.files[0]);
+const dz=$('drop');dz.ondragover=e=>{e.preventDefault();dz.classList.add('drag')};dz.ondragleave=()=>dz.classList.remove('drag');
+dz.ondrop=e=>{e.preventDefault();dz.classList.remove('drag');e.dataTransfer.files[0]&&load(e.dataTransfer.files[0])};
+['from','to'].forEach(i=>$(i).onchange=render);['q','sort','vary'].forEach(i=>$(i).oninput=table);
+$('reset').onclick=()=>{$('from').value=0;$('to').value=(T.at(-1)-T[0]).toFixed(3);render()};
+$('rows').onclick=e=>{const tr=e.target.closest('tr');if(!tr)return;const k=tr.dataset.k,i=sel.indexOf(k);i>=0?sel.splice(i,1):sel.length<8&&sel.push(k);table();draw()};
+$('legend').onclick=e=>{const s=e.target.closest('[data-rm]');if(s){sel=sel.filter(k=>k!==s.dataset.rm);table();draw()}};
+const cv=$('chart'),px=e=>e.clientX-cv.getBoundingClientRect().left;
+cv.onmousemove=e=>draw(px(e));cv.onmouseleave=()=>{drag=null;draw()};cv.onmousedown=e=>{drag=px(e)};
+cv.onmouseup=e=>{const a=drag,b=px(e);drag=null;if(a==null||Math.abs(a-b)<6)return;const L=PL,W=cv.getBoundingClientRect().width-PL-plotR,ta=T[lo],sp=(T[hi-1]-ta)||1;
+ const f=x=>Math.max(0,Math.min(1,(x-L)/W)),t1=ta+f(Math.min(a,b))*sp,t2=ta+f(Math.max(a,b))*sp;$('from').value=(t1-T[0]).toFixed(3);$('to').value=(t2-T[0]).toFixed(3);render()};
+cv.ondblclick=()=>$('reset').click();
+$('export').onclick=()=>{const rows=['sensor,unit,min,mean,max,last,stddev'].concat((table.L||[]).map(m=>[`"${m.k}"`,m.u,m.min,m.mean,m.max,m.last,m.sd].join(',')));
+ const a=document.createElement('a');a.href=URL.createObjectURL(new Blob([rows.join('\n')],{type:'text/csv'}));a.download='sensor_summary.csv';a.click()};
+onresize=()=>T.length&&draw();
+</script></html>
